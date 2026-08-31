@@ -44,6 +44,15 @@ CONFIG_NEWLIB_STDOUT_LINE_ENDING_CRLF=y
 # Niente rumore di debug da TinyUSB sulla console.
 CONFIG_TINYUSB_DEBUG_LEVEL=0
 
+# OBBLIGATORIO: abilita la classe MIDI in TinyUSB.
+# A differenza di CDC (che ha CONFIG_TINYUSB_CDC_ENABLED) il MIDI si abilita
+# con un CONTATORE, il cui default e' 0. A zero CFG_TUD_MIDI resta 0, la classe
+# non viene compilata e le costanti della sottoclasse audio non esistono:
+# TUD_MIDI_DESCRIPTOR fallisce con "'AUDIO_SUBCLASS_CONTROL' undeclared here"
+# (USB-MIDI e' formalmente una sottoclasse di USB Audio).
+# L'sdkconfig.defaults dell'esempio ufficiale tusb_midi contiene solo questa riga.
+CONFIG_TINYUSB_MIDI_COUNT=1
+
 # Dopo il flash via USB, niente auto-reset: impedisce all'S3 di restare
 # bloccato in download mode. Premere il tasto RESET sulla board.
 # Anche questa da RemoteCWKeyer-esp32.
