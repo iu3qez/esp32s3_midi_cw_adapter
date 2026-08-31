@@ -29,6 +29,7 @@ Va usata la porta USB **nativa**, non il bridge UART.
 |---|---|---|
 | Paddle DIT | `GPIO3` | pull-up interno, contatto verso massa |
 | Paddle DAH | `GPIO4` | pull-up interno, contatto verso massa |
+| Anello LED RGB | `GPIO38` | 7 × WS2812B, via RMT |
 
 Stessi pin di [`RemoteCWKeyer-esp32`](https://github.com/iu3qez/RemoteCWKeyer-esp32)
 (`parameters.yaml`: `gpio_dit: 3`, `gpio_dah: 4`), così lo stesso cablaggio serve
@@ -68,6 +69,39 @@ A 40 WPM un dit dura 30 ms (`1200/WPM`), quindi 2 ms di blanking restano sotto i
 > `POLL_PERIOD_MS 1` richiede `CONFIG_FREERTOS_HZ=1000` (impostato in
 > `sdkconfig.defaults`). Col tick di default a 100 Hz, `vTaskDelay(pdMS_TO_TICKS(1))`
 > diventerebbe 10 ms.
+
+## LED di stato
+
+L'anello a 7 LED usa lo stesso layout di `RemoteCWKeyer-esp32`, così l'abitudine
+visiva si trasferisce fra i due firmware:
+
+```
+[0][1][2]   [3]   [4][5][6]
+ \_DIT_/   stato   \_DAH_/
+```
+
+| Elemento | Stato | Colore |
+|---|---|---|
+| Segmento DIT | a riposo / premuto | ciano molto tenue / ciano pieno |
+| Segmento DAH | a riposo / premuto | magenta molto tenue / magenta pieno |
+| LED centrale | host assente (USB non montata) | arancio |
+| LED centrale | host presente | verde tenue |
+| LED centrale | scritture MIDI parziali | **rosso** |
+
+Unica differenza rispetto al keyer: lì il LED centrale segnala lo squeeze, qui lo
+stato del link USB — in un firmware di validazione *"l'host mi vede?"* è la
+domanda più urgente. Lo squeeze resta comunque leggibile, perché si accendono
+entrambi i segmenti.
+
+Il rosso ha un significato preciso: `tud_midi_stream_write()` scrive in un FIFO
+che **non blocca**, quindi se l'host non drena l'endpoint la scrittura è corta e i
+byte in eccesso si perdono in silenzio. Il contatore di scritture parziali accende
+il LED centrale, ed è ciò che distingue *"non l'ho mai inviato"* da *"l'ho inviato
+e non è arrivato"* — utile soprattutto ora che la console non è più disponibile
+sulla porta USB nativa.
+
+Come il log, il rendering vive in un task separato (50 Hz, priorità 2) e mai nel
+percorso di acquisizione. `LED_ENABLED 0` lo compila via.
 
 ## Il log non sta nel percorso critico
 

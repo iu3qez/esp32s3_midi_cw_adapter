@@ -4,3 +4,6 @@ dependencies:
   # il codice usa TINYUSB_DEFAULT_CONFIG()/tinyusb_default_config.h, presenti
   # nelle revisioni recenti del componente.
   espressif/esp_tinyusb: "*"
+  # LED WS2812 dell'anello a 7 pixel. La v3 usa color_component_format;
+  # le versioni 2.x avevano led_pixel_format e non compilerebbero.
+  espressif/led_strip: "^3"

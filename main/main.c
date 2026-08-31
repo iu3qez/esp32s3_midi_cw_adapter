@@ -23,6 +23,10 @@
 #include "tinyusb.h"
 #include "tinyusb_default_config.h"
 
+/* led_strip.h tira dentro led_strip_rmt.h; se il linker non trovasse
+ * led_strip_new_rmt_device(), aggiungere #include "led_strip_rmt.h". */
+#include "led_strip.h"
+
 static const char *TAG = "paddle_midi";
 
 /* ------------------------------------------------------------------ *
@@ -65,6 +69,28 @@ static const char *TAG = "paddle_midi";
  * ed eliminare del tutto la console dal quadro. */
 #define PADDLE_LOG_ENABLED      1
 #define PADDLE_LOG_QUEUE_LEN    64
+
+/* LED RGB.
+ *
+ * Stesso hardware e stesso layout di RemoteCWKeyer-esp32
+ * (parameters.yaml: led gpio_data=38, count=7, brightness=50):
+ *
+ *     [0][1][2]   [3]   [4][5][6]
+ *      \_DIT_/   stato   \_DAH_/
+ *
+ * Differenza voluta rispetto al keyer: li' il LED centrale segnala lo
+ * squeeze, qui lo stato del link USB — che in un firmware di validazione
+ * e' la domanda piu' urgente ("l'host mi vede?"). Lo squeeze resta
+ * comunque evidente, perche' si accendono entrambi i segmenti.
+ *
+ * Il rendering vive in un task separato a 50 Hz: come il log, non deve
+ * mai stare nel percorso di acquisizione. */
+#define LED_ENABLED             1
+#define LED_GPIO                GPIO_NUM_38
+#define LED_COUNT               7
+#define LED_BRIGHTNESS_PCT      50
+#define LED_IDLE_PCT            4
+#define LED_REFRESH_MS          20
 
 /* ------------------------------------------------------------------ *
  * Descrittori USB MIDI
@@ -139,6 +165,14 @@ static bool paddle_raw_pressed(const paddle_t *p)
  * Invio MIDI
  * ------------------------------------------------------------------ */
 
+/* Scritture MIDI parziali. Il FIFO di TinyUSB non blocca: se l'host non
+ * drena l'endpoint la scrittura e' corta e i byte in eccesso si perdono in
+ * silenzio. Contarlo e' l'unico modo di distinguere, in validazione, "non
+ * l'ho mai inviato" da "l'ho inviato e non e' arrivato" — e con la console
+ * non piu' disponibile sulla USB nativa, e' anche cio' che accende il LED
+ * di stato in rosso. */
+static volatile uint32_t s_midi_short_writes;
+
 static void midi_send_note(uint8_t status, uint8_t note, uint8_t velocity)
 {
     if (!tud_midi_mounted()) {
@@ -149,7 +183,10 @@ static void midi_send_note(uint8_t status, uint8_t note, uint8_t velocity)
         note,
         velocity,
     };
-    tud_midi_stream_write(MIDI_CABLE, packet, sizeof(packet));
+    uint32_t written = tud_midi_stream_write(MIDI_CABLE, packet, sizeof(packet));
+    if (written != sizeof(packet)) {
+        s_midi_short_writes++;
+    }
 }
 
 /* Al rilascio si invia sempre un Note Off esplicito (0x8n), mai la
@@ -232,6 +269,103 @@ static inline void log_event(const paddle_t *p, bool pressed, int64_t t_us)
 }
 
 #endif /* PADDLE_LOG_ENABLED */
+
+/* ------------------------------------------------------------------ *
+ * LED di stato
+ * ------------------------------------------------------------------ */
+
+#if LED_ENABLED
+
+typedef struct {
+    uint8_t r, g, b;
+} rgb_t;
+
+static const rgb_t COLOR_DIT      = {   0, 180, 255 };   /* ciano   */
+static const rgb_t COLOR_DAH      = { 255,   0, 180 };   /* magenta */
+static const rgb_t COLOR_LINK_UP  = {   0, 255,  60 };   /* verde   */
+static const rgb_t COLOR_NO_HOST  = { 255, 110,   0 };   /* arancio */
+static const rgb_t COLOR_FAULT    = { 255,   0,   0 };   /* rosso   */
+
+static led_strip_handle_t s_strip;
+
+static inline uint8_t scale(uint8_t v, uint32_t pct)
+{
+    return (uint8_t)(((uint32_t)v * pct) / 100u);
+}
+
+static void led_put(uint32_t index, rgb_t c, uint32_t pct)
+{
+    led_strip_set_pixel(s_strip, index,
+                        scale(c.r, pct), scale(c.g, pct), scale(c.b, pct));
+}
+
+static void led_task(void *arg)
+{
+    (void)arg;
+    const uint32_t centre = LED_COUNT / 2u;
+
+    for (;;) {
+        /* Letture non sincronizzate: sono per la visualizzazione, una
+         * lettura disallineata al piu' ritarda un frame di 20 ms. */
+        bool dit     = s_paddles[0].pressed;
+        bool dah     = s_paddles[1].pressed;
+        bool mounted = tud_midi_mounted();
+        bool fault   = (s_midi_short_writes != 0);
+
+        for (uint32_t i = 0; i < LED_COUNT; i++) {
+            if (i == centre) {
+                if (fault) {
+                    led_put(i, COLOR_FAULT, LED_BRIGHTNESS_PCT);
+                } else if (mounted) {
+                    led_put(i, COLOR_LINK_UP, LED_IDLE_PCT * 3u);
+                } else {
+                    led_put(i, COLOR_NO_HOST, LED_BRIGHTNESS_PCT);
+                }
+            } else if (i < centre) {
+                led_put(i, COLOR_DIT, dit ? LED_BRIGHTNESS_PCT : LED_IDLE_PCT);
+            } else {
+                led_put(i, COLOR_DAH, dah ? LED_BRIGHTNESS_PCT : LED_IDLE_PCT);
+            }
+        }
+
+        led_strip_refresh(s_strip);
+        vTaskDelay(pdMS_TO_TICKS(LED_REFRESH_MS));
+    }
+}
+
+/* @return true se i LED sono utilizzabili. Un fallimento qui non e' fatale:
+ * il trasduttore deve funzionare anche senza indicazione visiva. */
+static bool led_init(void)
+{
+    led_strip_config_t strip_cfg = {
+        .strip_gpio_num         = LED_GPIO,
+        .max_leds               = LED_COUNT,
+        .led_model              = LED_MODEL_WS2812,
+        .color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB,
+        .flags                  = { .invert_out = false },
+    };
+
+    led_strip_rmt_config_t rmt_cfg = {
+        .clk_src           = RMT_CLK_SRC_DEFAULT,
+        .resolution_hz     = 10 * 1000 * 1000,   /* 10 MHz */
+        .mem_block_symbols = 64,
+        .flags             = { .with_dma = false },
+    };
+
+    esp_err_t err = led_strip_new_rmt_device(&strip_cfg, &rmt_cfg, &s_strip);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "LED non inizializzati (%s): proseguo senza indicazione visiva",
+                 esp_err_to_name(err));
+        s_strip = NULL;
+        return false;
+    }
+
+    led_strip_clear(s_strip);
+    ESP_LOGI(TAG, "LED WS2812: GPIO%d, %d pixel  [DIT|stato|DAH]", LED_GPIO, LED_COUNT);
+    return true;
+}
+
+#endif /* LED_ENABLED */
 
 /* ------------------------------------------------------------------ *
  * Task di acquisizione
@@ -333,6 +467,15 @@ void app_main(void)
         ESP_LOGE(TAG, "coda di log non allocata: proseguo senza diagnostica");
     } else {
         xTaskCreate(log_task, "paddle_log", 4096, NULL, 1, NULL);
+    }
+#endif
+
+#if LED_ENABLED
+    /* Priorita' 2: sopra il log, ben sotto l'acquisizione. Un refresh RMT
+     * dura ~250 us per 7 pixel e non deve mai contendere il millisecondo
+     * di polling. */
+    if (led_init()) {
+        xTaskCreate(led_task, "paddle_led", 3072, NULL, 2, NULL);
     }
 #endif
 
