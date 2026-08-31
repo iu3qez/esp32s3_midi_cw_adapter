@@ -1,0 +1,18 @@
+# Build artifacts (ESP-IDF / PlatformIO / Arduino)
+build/
+.pio/
+.pioenvs/
+.piolibdeps/
+managed_components/
+sdkconfig
+sdkconfig.old
+dependencies.lock
+*.bin
+*.elf
+*.map
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp
