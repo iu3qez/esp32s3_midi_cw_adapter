@@ -1,0 +1,70 @@
+CONFIG_IDF_TARGET="esp32s3"
+
+# Waveshare ESP32-S3-AUDIO-Board: ESP32-S3R8, 16 MB flash.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+# --------------------------------------------------------------------------
+# Timing
+# --------------------------------------------------------------------------
+
+# Il task di polling dei paddle gira a 1 ms: senza tick a 1 kHz
+# vTaskDelay(pdMS_TO_TICKS(1)) diventerebbe 10 ms.
+# RemoteCWKeyer-esp32 imposta lo stesso valore per la stessa ragione.
+CONFIG_FREERTOS_HZ=1000
+
+# RemoteCWKeyer-esp32 gira a 160 MHz (il default IDF) facendo audio, WiFi e
+# web server, quindi per due GPIO in polling 160 basterebbero ampiamente.
+# Qui si sale a 240 solo per togliere la velocita' di clock dalle variabili
+# durante la misura di latenza. Abbassare a 160 non dovrebbe cambiare nulla.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# --------------------------------------------------------------------------
+# USB e console
+#
+# CRITICO: sull'ESP32-S3 il peripheral USB-OTG (usato da TinyUSB per il MIDI)
+# e il controller USB Serial/JTAG condividono gli stessi pin fisici: solo uno
+# puo' possederli. Lasciare la console su USB Serial/JTAG produce un conflitto
+# di enumerazione con il device MIDI.
+# Lezione presa da RemoteCWKeyer-esp32, sdkconfig.defaults:
+#   "Disable USB Serial JTAG (conflicts with TinyUSB)"
+#
+# Conseguenza operativa: il log NON esce dalla porta USB nativa, che e'
+# occupata dal MIDI. Serve la console su UART (adattatore TTL), oppure si
+# compila con PADDLE_LOG_ENABLED 0 e si valida dal solo lato MIDI.
+# --------------------------------------------------------------------------
+
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=n
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# Log su CRLF: senza, i terminali mostrano l'effetto scalinata.
+CONFIG_NEWLIB_STDOUT_LINE_ENDING_CRLF=y
+
+# Niente rumore di debug da TinyUSB sulla console.
+CONFIG_TINYUSB_DEBUG_LEVEL=0
+
+# Dopo il flash via USB, niente auto-reset: impedisce all'S3 di restare
+# bloccato in download mode. Premere il tasto RESET sulla board.
+# Anche questa da RemoteCWKeyer-esp32.
+CONFIG_ESPTOOLPY_AFTER_NORESET=y
+
+# --------------------------------------------------------------------------
+# Diagnostica
+# --------------------------------------------------------------------------
+
+# In panic ferma invece di riavviare: durante la validazione il backtrace
+# resta sullo schermo anziche' scorrere via in un ciclo di reboot.
+CONFIG_ESP_SYSTEM_PANIC_PRINT_HALT=y
+
+# --------------------------------------------------------------------------
+# Deliberatamente NON ripresi da RemoteCWKeyer-esp32
+#
+#   CONFIG_SPIRAM*            8 MB PSRAM octal: la board ce l'ha, questo
+#                             firmware non ne ha bisogno e abilitarla costa
+#                             tempo di boot e RAM interna riservata al DMA.
+#   CONFIG_ESP_COREDUMP_*     richiede una partizione dedicata e quindi una
+#                             partitions.csv custom.
+#   CONFIG_I2S/I2C_ISR_IRAM_SAFE   servono alla catena audio: qui non c'e'.
+#   WiFi / lwIP / HTTP / WireGuard / mDNS   fuori scope.
+# --------------------------------------------------------------------------

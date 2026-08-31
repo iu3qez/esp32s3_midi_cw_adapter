@@ -1,0 +1,6 @@
+dependencies:
+  idf: ">=5.0"
+  # Stack USB device. Fissare la versione esatta dopo la prima build riuscita:
+  # il codice usa TINYUSB_DEFAULT_CONFIG()/tinyusb_default_config.h, presenti
+  # nelle revisioni recenti del componente.
+  espressif/esp_tinyusb: "*"
