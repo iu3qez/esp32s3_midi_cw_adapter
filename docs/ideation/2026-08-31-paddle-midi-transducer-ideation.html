@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ideazione: trasduttore paddle → MIDI su ESP32-S3</title>
+<style>
+:root{
+  --bg:#faf9f7; --surface:#ffffff; --surface-2:#f4f2ee;
+  --text:#1c1b19; --muted:#6b6862; --border:#e3e0da;
+  --accent:#b45309; --accent-soft:#fdf1e0; --accent-text:#8a3f07;
+  --danger:#a83232; --danger-soft:#fbeceb; --danger-text:#8a2626;
+  --ok:#2f6b45; --ok-soft:#eaf4ee; --ok-text:#24583a;
+  --svg-bg:#ffffff; --svg-line:#7d7a73; --svg-fill:#f4f2ee;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#171614; --surface:#201f1c; --surface-2:#282621;
+    --text:#ebe8e3; --muted:#9c968c; --border:#34322d;
+    --accent:#f0a04b; --accent-soft:#2f2317; --accent-text:#f3b573;
+    --danger:#e08b84; --danger-soft:#331d1c; --danger-text:#eda49d;
+    --ok:#7fc09a; --ok-soft:#1b2b22; --ok-text:#95cfab;
+    --svg-bg:#201f1c; --svg-line:#8b877e; --svg-fill:#282621;
+  }
+}
+*{box-sizing:border-box}
+body{
+  margin:0; background:var(--bg); color:var(--text);
+  font:15px/1.65 ui-sans-serif,-apple-system,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+.page{max-width:940px; margin-inline:auto; padding:44px 22px 72px}
+p,li{max-width:72ch}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.88em;
+  background:var(--surface-2); border:1px solid var(--border); border-radius:4px; padding:.08em .34em}
+a{color:var(--accent-text); text-underline-offset:2px}
+
+/* header */
+.eyebrow{font-size:11.5px; letter-spacing:.11em; text-transform:uppercase;
+  color:var(--accent-text); font-weight:650; margin:0 0 10px}
+h1{font-size:30px; line-height:1.22; margin:0 0 18px; letter-spacing:-.015em; font-weight:680; max-width:22ch}
+.meta{display:flex; flex-wrap:wrap; gap:8px 10px; margin:0 0 26px; padding:0; list-style:none}
+.meta li{display:flex; gap:6px; align-items:baseline; background:var(--surface); border:1px solid var(--border);
+  border-radius:999px; padding:4px 12px; font-size:12.5px; max-width:none}
+.meta b{font-weight:620; color:var(--muted); font-size:11px; letter-spacing:.06em; text-transform:uppercase}
+
+.stats{display:grid; grid-template-columns:repeat(auto-fit,minmax(132px,1fr)); gap:10px; margin:0 0 34px}
+.stat{background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:13px 15px}
+.stat .n{font-size:24px; font-weight:680; letter-spacing:-.02em; line-height:1.1}
+.stat .l{font-size:11.5px; color:var(--muted); margin-top:3px; letter-spacing:.03em}
+
+section{margin:0 0 44px}
+h2{font-size:12px; letter-spacing:.13em; text-transform:uppercase; color:var(--muted);
+  font-weight:660; margin:0 0 16px; padding-bottom:9px; border-bottom:1px solid var(--border)}
+h3{font-size:17.5px; margin:0; font-weight:660; letter-spacing:-.01em}
+
+.ground{background:var(--surface); border:1px solid var(--border); border-radius:11px; padding:18px 20px}
+.ground h4{font-size:12px; letter-spacing:.07em; text-transform:uppercase; color:var(--accent-text);
+  margin:20px 0 7px; font-weight:640}
+.ground h4:first-child{margin-top:0}
+.ground p{margin:0 0 9px}
+.ground ul{margin:0; padding-left:19px}
+.ground li{margin-bottom:5px}
+
+.axes{display:grid; gap:9px; margin:0}
+.axis-row{display:grid; grid-template-columns:34px 1fr; gap:13px; align-items:start;
+  background:var(--surface); border:1px solid var(--border); border-radius:9px; padding:13px 15px}
+.axis-k{font-weight:680; color:var(--accent-text); font-size:15px}
+.axis-row p{margin:4px 0 0; font-size:13.5px; color:var(--muted)}
+.axis-row strong{font-weight:640; color:var(--text)}
+
+.jump{background:var(--surface-2); border:1px solid var(--border); border-radius:10px;
+  padding:14px 18px; margin:0 0 24px}
+.jump p{font-size:11.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted);
+  margin:0 0 9px; font-weight:640}
+.jump ol{margin:0; padding-left:20px; columns:2; column-gap:28px}
+.jump li{margin-bottom:5px; font-size:13.5px; break-inside:avoid}
+
+article.idea{background:var(--surface); border:1px solid var(--border); border-radius:12px;
+  padding:22px 24px; margin:0 0 20px}
+.idea-head{display:flex; gap:12px; align-items:baseline; margin-bottom:6px}
+.rank{font-size:13px; font-weight:700; color:var(--accent-text); background:var(--accent-soft);
+  border:1px solid var(--border); border-radius:999px; padding:2px 10px; flex:none}
+.chips{display:flex; flex-wrap:wrap; gap:7px; margin:12px 0 16px}
+.chip{font-size:11.5px; border-radius:999px; padding:3px 11px; border:1px solid var(--border);
+  background:var(--surface-2); color:var(--muted)}
+.chip b{font-weight:640; color:var(--text)}
+.chip.axis{background:var(--accent-soft); color:var(--accent-text); border-color:var(--border)}
+.chip.axis b{color:var(--accent-text)}
+
+.f{margin:0 0 13px}
+.f-l{font-size:11px; letter-spacing:.09em; text-transform:uppercase; color:var(--muted);
+  font-weight:650; margin:0 0 4px}
+.f p{margin:0}
+.basis{background:var(--surface-2); border:1px solid var(--border); border-radius:9px; padding:12px 14px}
+.tag{font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11.5px; font-weight:640;
+  color:var(--accent-text)}
+.down{background:var(--danger-soft); border:1px solid var(--border); border-radius:9px; padding:12px 14px}
+.down .f-l{color:var(--danger-text)}
+
+figure{margin:18px 0; background:var(--surface-2); border:1px solid var(--border);
+  border-radius:10px; padding:16px 14px 12px; overflow-x:auto}
+figure svg{display:block; margin-inline:auto; max-width:100%; height:auto}
+figcaption{font-size:12.5px; color:var(--muted); margin-top:11px; text-align:center; max-width:none}
+
+table{width:100%; border-collapse:collapse; font-size:13.5px}
+caption{text-align:left; font-size:13px; color:var(--muted); margin-bottom:10px; max-width:72ch}
+th,td{text-align:left; padding:9px 11px; border-bottom:1px solid var(--border); vertical-align:top}
+th{font-size:11px; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); font-weight:640}
+tbody tr:last-child td{border-bottom:none}
+td:first-child{color:var(--muted); font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px; white-space:nowrap}
+.verdict{font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11px; font-weight:640;
+  text-transform:uppercase; letter-spacing:.04em}
+.verdict.ref{color:var(--danger-text)}
+
+footer.composition-signal{margin-top:56px; padding-top:18px; border-top:1px solid var(--border);
+  font-size:12px; color:var(--muted)}
+@media (max-width:640px){ .jump ol{columns:1} h1{font-size:25px} }
+</style>
+</head>
+<body>
+<div class="page">
+
+<p class="eyebrow">Ideazione · Compound Engineering</p>
+<h1>Trasduttore paddle → MIDI su ESP32-S3</h1>
+
+<ul class="meta">
+  <li><b>Data</b> <time datetime="2026-08-31">2026-08-31</time></li>
+  <li><b>Topic</b> paddle-midi-transducer</li>
+  <li><b>Focus</b> tasto iambico → evento MIDI a pressione destra/sinistra, sidetone locale</li>
+  <li><b>Mode</b> repo-grounded</li>
+</ul>
+
+<div class="stats">
+  <div class="stat"><div class="n">42</div><div class="l">idee grezze</div></div>
+  <div class="stat"><div class="n">7</div><div class="l">sopravvissute</div></div>
+  <div class="stat"><div class="n">5</div><div class="l">assi coperti</div></div>
+  <div class="stat"><div class="n">2</div><div class="l">basi confutate</div></div>
+</div>
+
+<section id="grounding">
+<h2>Codebase Context</h2>
+<div class="ground">
+
+<h4>Forma del progetto</h4>
+<p>Repo <a href="https://github.com/iu3qez/esp32s3_midi_cw_adapter">iu3qez/esp32s3_midi_cw_adapter</a>, pubblico, creato durante questa stessa sessione. Un commit, due file: <code>README.md</code> e <code>.gitignore</code>. Nessun sorgente, nessuno scaffolding, nessun <code>CMakeLists.txt</code>. Greenfield reale: ogni scelta architetturale è ancora aperta e nessuna decisione pregressa va rispettata.</p>
+
+<h4>Vincoli dichiarati</h4>
+<ul>
+  <li><strong>Nessun keyer nel firmware.</strong> Il dispositivo invia solo eventi di pressione, «come fosse la pressione di un tasto di un pianoforte». Fuori scope a bordo: timing degli elementi, generazione dit/dah, modi iambici A/B, memoria dit-dah, decodifica Morse. Il significato CW lo dà l'host.</li>
+  <li><strong>Sidetone locale richiesto.</strong> Feedback udibile generato a bordo, che non attraversa l'host.</li>
+  <li><strong>ESP-IDF v6</strong>, scelto esplicitamente «per via del maggiore controllo».</li>
+  <li><strong>Debounce minimo</strong>, pochi millisecondi.</li>
+</ul>
+
+<h4>Hardware di test</h4>
+<p>Waveshare ESP32-S3-AUDIO-Board: ESP32-S3R8, 16 MB flash, 8 MB PSRAM, codec <strong>ES8311</strong>, encoder microfonico <strong>ES7210</strong> con doppio microfono digitale, modulo di potenza MP1605GTF-Z, header altoparlante, 7 LED RGB, slot TF, RTC PCF85063.</p>
+<p>Vincolo critico, citazione letterale dalla documentazione: <em>«The GPIOs brought out to the header are already used by the screen interface.»</em> Waveshare non pubblica il pinout né i pin I2S. Per un dispositivo il cui unico ingresso sono due contatti, quali pin restino liberi è una domanda aperta e potenzialmente bloccante.</p>
+
+<h4>Contesto esterno</h4>
+<ul>
+  <li><a href="https://www.df7cb.de/blog/2022/midicwkeyer.html">df7cb «midicwkeyer»</a> — due paddle come due pin GPIO, Note On/Off grezze verso l'host, tutta la logica iambica lato host. È già la vostra architettura. Motivazione dichiarata: le catene sidetone via SDR avevano ~1 s di ritardo, risolto generando l'audio localmente.</li>
+  <li><a href="https://www.df5wc.org/projects/vail-adapter/">Vail Adapter</a> — enumera insieme come tastiera USB HID e come dispositivo USB-MIDI, con commutazione automatica, così un tasto nudo funziona con qualunque app CW web.</li>
+  <li><a href="https://midisolutions.com/prodfsw.htm">MIDI Solutions Footswitch Controller</a> — prodotto commerciale: canale, note number e velocity programmabili via SysEx, impostazioni persistenti senza alimentazione. Velocity a valore fisso, perché un contatto puro non porta dinamica.</li>
+  <li>Pedaliere d'organo MIDI — ogni contatto è una nota indipendente, polifonia naturale. Rispondono direttamente alla domanda sullo squeeze: due contatti chiusi sono due note attive, nulla di speciale.</li>
+  <li>Cifre di riferimento: USB-MIDI ~3 ms; BLE-MIDI ~5–6 ms con jitter da arrotondamento dei timestamp a 1 ms; rimbalzo meccanico dei contatti 1–20 ms; durata di un dit = 1200/WPM ms, quindi 30 ms a 40 WPM.</li>
+  <li>Lacune di mercato rilevate: nessun progetto «paddle → MIDI» su ESP32-S3; nessuno pubblica una taratura di debounce specifica per contatti di paddle CW; <strong>nessuno dichiara il contratto di timing del proprio trasporto come proprietà misurata</strong>.</li>
+</ul>
+
+<h4>Nota sulle basi</h4>
+<p>Il repo è vuoto, quindi nessuna idea può citare codice esistente. Le basi <code>direct:</code> in questo documento citano le parole dell'utente o la documentazione della board; il peso probatorio cade su <code>external:</code> e <code>reasoned:</code>. Una verifica avversariale a contesto fresco ha controllato ogni base: 23 confermate, 12 indebolite, 2 confutate. Le confutate non compaiono tra i sopravvissuti.</p>
+
+<h4>Documentazione di piattaforma</h4>
+<p>ESP-IDF fornisce l'esempio ufficiale <code>examples/peripherals/usb/device/tusb_midi</code> tramite il componente gestito <code>esp_tinyusb</code>. Avvertenza di versione: l'indice documentale consultato copre fino alla v5.5.x e <strong>non</strong> include ESP-IDF v6, quindi i dettagli API specifici della v6 restano da verificare.</p>
+
+</div>
+</section>
+
+<section id="axes">
+<h2>Topic Axes</h2>
+<div class="axes">
+  <div class="axis-row"><div class="axis-k">A</div><div><strong>Acquisizione del contatto</strong><p>Tutto ciò che sta tra il contatto metallico e un evento stabilizzato: GPIO, interrupt, filtraggio, quando l'evento viene marcato temporalmente, quanta verità di timing si cattura al bordo.</p></div></div>
+  <div class="axis-row"><div class="axis-k">B</div><div><strong>Semantica MIDI dell'evento</strong><p>Cosa significa l'evento sul filo: tipo di messaggio, assegnazione di note e canale, velocity per un contatto senza dinamica, comportamento a contatti sovrapposti, configurabilità e persistenza.</p></div></div>
+  <div class="axis-row"><div class="axis-k">C</div><div><strong>Trasporto e latenza</strong><p>Come l'evento raggiunge l'host e cosa costa: USB-MIDI, BLE-MIDI, jitter, buffering, identità e descrittori del dispositivo, protocolli esposti simultaneamente.</p></div></div>
+  <div class="axis-row"><div class="axis-k">D</div><div><strong>Sidetone locale e catena audio</strong><p>Generare il tono a bordo: codec, inviluppo e click di manipolazione, percorso verso l'orecchio, e la relazione temporale tra tono udibile ed evento inviato all'host.</p></div></div>
+  <div class="axis-row"><div class="axis-k">E</div><div><strong>Verificabilità del timing</strong><p>Come si dimostra che il timing è corretto: misurare latenza e jitter, osservare senza perturbare, e cosa rende le affermazioni credibili anziché asserite.</p></div></div>
+</div>
+</section>
+
+<section id="ideas">
+<h2>Ranked Ideas</h2>
+
+<nav class="jump">
+  <p>Salta a</p>
+  <ol>
+    <li><a href="#idea-1">Difesa in profondità contro la portante bloccata</a></li>
+    <li><a href="#idea-2">Il sidetone come percorso indipendente e sempre attivo</a></li>
+    <li><a href="#idea-3">Il timestamp nasce nel silicio, non nel task</a></li>
+    <li><a href="#idea-4">Censimento dei GPIO come milestone zero</a></li>
+    <li><a href="#idea-5">Il contratto MIDI scritto prima del codice</a></li>
+    <li><a href="#idea-6">Doppia enumerazione USB: MIDI e tastiera insieme</a></li>
+    <li><a href="#idea-7">Misurare il ritardo contatto→tono con i microfoni di bordo</a></li>
+  </ol>
+</nav>
+
+<article class="idea" id="idea-1">
+  <div class="idea-head"><span class="rank">1.</span><h3>Difesa in profondità contro la portante bloccata</h3></div>
+  <div class="chips">
+    <span class="chip axis"><b>Asse B</b> · Semantica MIDI</span>
+    <span class="chip"><b>Confidenza</b> 90%</span>
+    <span class="chip"><b>Complessità</b> Bassa</span>
+  </div>
+
+  <div class="f"><p class="f-l">Descrizione</p>
+  <p>In questo progetto una nota MIDI rimasta appesa non è un fastidio da studio di registrazione: se l'host sta facendo keying del trasmettitore, significa <strong>portante continua in aria</strong>. Il guasto peggiore — USB sfilato, firmware in crash, alimentazione caduta mentre il contatto è chiuso — è esattamente quello in cui il Note Off non partirà mai. Servono tre meccanismi ortogonali, perché nessuno dei tre copre da solo tutti i casi: <strong>Active Sensing</strong> (<code>0xFE</code>) come battito continuo, così un host che l'ha riconosciuto spegne tutto se il flusso tace oltre 300 ms; un <strong>invariante di stato lato dispositivo</strong> che garantisce un Note Off per ogni Note On, con <em>All Notes Off</em> alla perdita del link e risincronizzazione allo stato fisico alla riconnessione; e una <strong>segnalazione udibile</strong> dello stato, perché l'operatore sappia in che condizione si trova senza guardare i LED.</p></div>
+
+  <figure>
+    <svg viewBox="0 0 720 250" role="img" aria-label="Matrice di copertura: tre modi di guasto contro tre meccanismi di difesa">
+      <rect width="720" height="250" fill="var(--svg-bg)"/>
+      <text x="16" y="26" font-size="11.5" font-weight="650" fill="var(--muted)" letter-spacing="1">MODO DI GUASTO</text>
+      <text x="268" y="26" font-size="11.5" font-weight="650" fill="var(--accent-text)" letter-spacing=".6" text-anchor="middle">Active Sensing</text>
+      <text x="268" y="40" font-size="10.5" fill="var(--muted)" text-anchor="middle">l'host spegne</text>
+      <text x="428" y="26" font-size="11.5" font-weight="650" fill="var(--accent-text)" letter-spacing=".6" text-anchor="middle">Invariante di stato</text>
+      <text x="428" y="40" font-size="10.5" fill="var(--muted)" text-anchor="middle">il device spegne</text>
+      <text x="600" y="26" font-size="11.5" font-weight="650" fill="var(--accent-text)" letter-spacing=".6" text-anchor="middle">Segnale udibile</text>
+      <text x="600" y="40" font-size="10.5" fill="var(--muted)" text-anchor="middle">l'operatore sa</text>
+      <line x1="16" y1="52" x2="704" y2="52" stroke="var(--svg-line)" stroke-width="1"/>
+
+      <text x="16" y="82" font-size="13" fill="var(--text)">Firmware in crash</text>
+      <text x="268" y="82" font-size="15" fill="var(--ok)" text-anchor="middle">●</text>
+      <text x="428" y="82" font-size="15" fill="var(--muted)" text-anchor="middle">○</text>
+      <text x="600" y="82" font-size="15" fill="var(--muted)" text-anchor="middle">○</text>
+      <line x1="16" y1="98" x2="704" y2="98" stroke="var(--border)" stroke-width="1"/>
+
+      <text x="16" y="128" font-size="13" fill="var(--text)">Cavo USB sfilato</text>
+      <text x="268" y="128" font-size="15" fill="var(--ok)" text-anchor="middle">●</text>
+      <text x="428" y="128" font-size="15" fill="var(--ok)" text-anchor="middle">●</text>
+      <text x="600" y="128" font-size="15" fill="var(--ok)" text-anchor="middle">●</text>
+      <line x1="16" y1="144" x2="704" y2="144" stroke="var(--border)" stroke-width="1"/>
+
+      <text x="16" y="174" font-size="13" fill="var(--text)">Host che ignora 0xFE</text>
+      <text x="268" y="174" font-size="15" fill="var(--muted)" text-anchor="middle">○</text>
+      <text x="428" y="174" font-size="15" fill="var(--ok)" text-anchor="middle">●</text>
+      <text x="600" y="174" font-size="15" fill="var(--ok)" text-anchor="middle">●</text>
+      <line x1="16" y1="190" x2="704" y2="190" stroke="var(--border)" stroke-width="1"/>
+
+      <text x="16" y="220" font-size="13" fill="var(--text)">Ri-enumerazione USB</text>
+      <text x="268" y="220" font-size="15" fill="var(--muted)" text-anchor="middle">○</text>
+      <text x="428" y="220" font-size="15" fill="var(--ok)" text-anchor="middle">●</text>
+      <text x="600" y="220" font-size="15" fill="var(--muted)" text-anchor="middle">○</text>
+    </svg>
+    <figcaption>Nessuna colonna copre tutte le righe: è per questo che i tre strati sono complementari e non alternativi.</figcaption>
+  </figure>
+
+  <div class="f basis"><p class="f-l">Base</p>
+  <p><span class="tag">external:</span> la specifica MIDI definisce Active Sensing come additivo — un ricevitore che non l'ha mai visto opera normalmente, quindi non rompe nulla di esistente. Verificato in sede di controllo avversariale, insieme alla semantica dei 300 ms. <span class="tag">external:</span> nella prior art esaminata (sustain2midi, df7cb, conversioni di pedaliere) l'emissione è Note On/Off diretta senza alcuna gestione della disconnessione: è un buco noto, non una scelta. <span class="tag">reasoned:</span> lo stato sicuro deve essere raggiungibile <em>senza</em> alcuna azione del componente guasto; qualunque schema in cui il guasto deve inviare un comando per mettere in sicurezza fallisce proprio nei casi che contano.</p></div>
+
+  <div class="f"><p class="f-l">Perché conta</p>
+  <p>È l'unica idea dell'insieme il cui errore ha conseguenze in radiofrequenza e non solo in ergonomia: TX che scalda e canale occupato. Costa circa venti righe di firmware più una riga di contratto documentato, e chiarisce dove passa davvero il confine dello scope: <em>interpretazione fuori, integrità dentro</em>. «Trasparente» significa senza semantica Morse, non senza stato.</p></div>
+
+  <div class="f down"><p class="f-l">Costi e rischi</p>
+  <p>Active Sensing aggiunge traffico periodico costante sul bus, che va tenuto in conto nel budget di banda e nel consumo. Non tutti gli host lo implementano, quindi lo strato di protocollo da solo non basta — è esattamente il motivo per cui servono anche gli altri due. La tabella di stato va tenuta coerente attraverso i cambi di trasporto, il che è codice semplice ma facile da dimenticare.</p></div>
+</article>
+
+<article class="idea" id="idea-2">
+  <div class="idea-head"><span class="rank">2.</span><h3>Il sidetone come percorso indipendente e sempre attivo</h3></div>
+  <div class="chips">
+    <span class="chip axis"><b>Asse D</b> · Sidetone e catena audio</span>
+    <span class="chip"><b>Confidenza</b> 88%</span>
+    <span class="chip"><b>Complessità</b> Media</span>
+  </div>
+
+  <div class="f"><p class="f-l">Descrizione</p>
+  <p>Tre decisioni che insieme fanno un'unica architettura. <strong>L'oscillatore non si accende mai</strong>: l'NCO gira sempre, il flusso I2S verso l'ES8311 non si ferma (silenzio digitale a riposo) e il contatto muove soltanto un inviluppo di ampiezza applicato campione per campione nel buffer DMA — spariscono in un colpo la latenza di avvio, il pop del codec e i click di manipolazione. <strong>L'attacco è esatto al campione</strong>, calcolato dall'offset dentro il buffer corrente, non rimandato al confine del buffer successivo: la quantizzazione di buffer non è latenza, è jitter da 0 a N campioni, cioè la cosa peggiore per un anello motorio. E <strong>l'audio si inizializza prima di TinyUSB</strong>, senza mai leggere lo stato USB: il tono esiste a cavo scollegato, il che rende il dispositivo un oscillatore da pratica anche senza host.</p></div>
+
+  <figure>
+    <svg viewBox="0 0 720 230" role="img" aria-label="Un solo evento di contatto alimenta due percorsi indipendenti: audio locale e MIDI verso l'host">
+      <rect width="720" height="230" fill="var(--svg-bg)"/>
+      <rect x="14" y="88" width="112" height="54" rx="8" fill="var(--svg-fill)" stroke="var(--svg-line)" stroke-width="1.2"/>
+      <text x="70" y="110" font-size="12.5" font-weight="640" fill="var(--text)" text-anchor="middle">fronte del</text>
+      <text x="70" y="126" font-size="12.5" font-weight="640" fill="var(--text)" text-anchor="middle">contatto</text>
+
+      <path d="M126 104 L 176 62" stroke="var(--svg-line)" stroke-width="1.4" fill="none" marker-end="url(#ar2)"/>
+      <path d="M126 126 L 176 168" stroke="var(--svg-line)" stroke-width="1.4" fill="none" marker-end="url(#ar2)"/>
+      <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M0 0 L10 5 L0 10 z" fill="var(--svg-line)"/></marker></defs>
+
+      <text x="186" y="34" font-size="11" font-weight="650" fill="var(--ok-text)" letter-spacing=".7">PERCORSO AUDIO — SEMPRE ATTIVO</text>
+      <rect x="186" y="44" width="126" height="40" rx="7" fill="var(--ok-soft)" stroke="var(--svg-line)" stroke-width="1"/>
+      <text x="249" y="69" font-size="12" fill="var(--text)" text-anchor="middle">NCO + inviluppo</text>
+      <path d="M312 64 L 342 64" stroke="var(--svg-line)" stroke-width="1.4" marker-end="url(#ar2)"/>
+      <rect x="344" y="44" width="112" height="40" rx="7" fill="var(--ok-soft)" stroke="var(--svg-line)" stroke-width="1"/>
+      <text x="400" y="69" font-size="12" fill="var(--text)" text-anchor="middle">I2S DMA</text>
+      <path d="M456 64 L 486 64" stroke="var(--svg-line)" stroke-width="1.4" marker-end="url(#ar2)"/>
+      <rect x="488" y="44" width="112" height="40" rx="7" fill="var(--ok-soft)" stroke="var(--svg-line)" stroke-width="1"/>
+      <text x="544" y="69" font-size="12" fill="var(--text)" text-anchor="middle">ES8311</text>
+      <text x="614" y="69" font-size="12.5" font-weight="640" fill="var(--ok-text)">orecchio</text>
+
+      <text x="186" y="206" font-size="11" font-weight="650" fill="var(--muted)" letter-spacing=".7">PERCORSO MIDI — LATENZA DELL'HOST</text>
+      <rect x="186" y="150" width="126" height="40" rx="7" fill="var(--svg-fill)" stroke="var(--svg-line)" stroke-width="1"/>
+      <text x="249" y="175" font-size="12" fill="var(--text)" text-anchor="middle">pacchetto MIDI</text>
+      <path d="M312 170 L 342 170" stroke="var(--svg-line)" stroke-width="1.4" marker-end="url(#ar2)"/>
+      <rect x="344" y="150" width="112" height="40" rx="7" fill="var(--svg-fill)" stroke="var(--svg-line)" stroke-width="1"/>
+      <text x="400" y="175" font-size="12" fill="var(--text)" text-anchor="middle">endpoint USB</text>
+      <path d="M456 170 L 486 170" stroke="var(--svg-line)" stroke-width="1.4" marker-end="url(#ar2)"/>
+      <rect x="488" y="150" width="112" height="40" rx="7" fill="var(--svg-fill)" stroke="var(--svg-line)" stroke-width="1"/>
+      <text x="544" y="175" font-size="12" fill="var(--text)" text-anchor="middle">host · ~3 ms</text>
+      <text x="614" y="175" font-size="12.5" fill="var(--muted)">keying</text>
+    </svg>
+    <figcaption>Una sorgente, due percorsi che non condividono né coda né priorità: un endpoint USB pieno non può ritardare il tono.</figcaption>
+  </figure>
+
+  <div class="f basis"><p class="f-l">Base</p>
+  <p><span class="tag">direct:</span> requisito esplicito dell'utente — «importante la possibilità di generare sidetone localmente». <span class="tag">external:</span> df7cb ha abbandonato la catena sidetone instradata via SDR proprio per un ritardo di circa 1 secondo, sostituendola con generazione audio locale; <a href="https://github.com/dl1ycf/TeensyWinkeyEmulator">TeensyWinkeyEmulator</a> adotta la stessa strategia con un sidetone dedicato a bassa latenza. <span class="tag">reasoned:</span> la latenza di un percorso audio è dominata dai transitori di avvio — unmute del codec, riempimento DMA, power-up dell'amplificatore; se il percorso non si spegne mai, quei transitori non esistono e la sola latenza residua è la profondità di buffer, che è un parametro dichiarabile e misurabile.</p></div>
+
+  <div class="f"><p class="f-l">Perché conta</p>
+  <p>È la decisione architetturale più costosa da correggere dopo: se sidetone e trasmissione MIDI condividono task o coda dal primo giorno, disaccoppiarli significa riscrivere il percorso audio. C'è anche un effetto meno ovvio — il sidetone locale <em>compra libertà architetturale sul trasporto</em>: se l'anello uditivo dell'operatore si chiude a bordo, la latenza USB verso l'host smette di essere percepibile e diventa un problema di accuratezza, non di reattività.</p></div>
+
+  <div class="f down"><p class="f-l">Costi e rischi</p>
+  <p>Un flusso I2S sempre attivo consuma corrente in permanenza, il che pesa se il dispositivo va a batteria (la board ha un connettore per litio 3,7 V). L'attacco esatto al campione richiede di scrivere dentro un buffer già in volo, quindi la logica di rendering dell'inviluppo è più delicata di un semplice «riempi il prossimo buffer». La dimensione del buffer I2S diventa una vera decisione di prodotto e non un default da esempio.</p></div>
+</article>
+
+<article class="idea" id="idea-3">
+  <div class="idea-head"><span class="rank">3.</span><h3>Il timestamp nasce nel silicio, non nel task</h3></div>
+  <div class="chips">
+    <span class="chip axis"><b>Asse A</b> · Acquisizione del contatto</span>
+    <span class="chip"><b>Confidenza</b> 82%</span>
+    <span class="chip"><b>Complessità</b> Media</span>
+  </div>
+
+  <div class="f"><p class="f-l">Descrizione</p>
+  <p>Non far nascere l'evento in un task: fallo nascere in una capture unit hardware. Configurando due canali di capture MCPWM — uno per contatto, con rilevamento su entrambi i fronti — è il silicio a registrare il valore del contatore nell'istante esatto della transizione, prima che FreeRTOS, il debounce e lo stack USB abbiano voce in capitolo. Da lì in poi il firmware non lavora più su «adesso è successo» ma su «è successo al tick T», e debounce, sidetone e trasmissione diventano tutti consumatori di una verità temporale unica e già congelata. Ne discende una distinzione che è facile sbagliare: il <strong>glitch filter hardware</strong> del pin non è il debounce — agisce su circa due cicli di clock, scala nanosecondi, tre o quattro ordini di grandezza sotto il rimbalzo meccanico. Serve contro il rumore elettrico e l'ingresso RF, perché un paddle in stazione radio è due fili che entrano in un MCU accanto a un trasmettitore. Il rimbalzo meccanico lo gestisce una macchina a stati software, con contatori separati, così un falso evento è sempre attribuibile a uno strato preciso.</p></div>
+
+  <figure>
+    <svg viewBox="0 0 720 216" role="img" aria-label="Contrasto tra timestamp preso in hardware e timestamp preso nel task">
+      <rect width="720" height="216" fill="var(--svg-bg)"/>
+      <text x="14" y="22" font-size="11" font-weight="650" fill="var(--ok-text)" letter-spacing=".7">TIMESTAMP IN HARDWARE — MISURI IL MONDO</text>
+      <line x1="14" y1="60" x2="706" y2="60" stroke="var(--svg-line)" stroke-width="1.2"/>
+      <circle cx="86" cy="60" r="7" fill="var(--ok)"/>
+      <text x="86" y="46" font-size="11.5" font-weight="640" fill="var(--ok-text)" text-anchor="middle">T</text>
+      <text x="86" y="82" font-size="11.5" fill="var(--text)" text-anchor="middle">fronte fisico</text>
+      <text x="240" y="82" font-size="11.5" fill="var(--muted)" text-anchor="middle">glitch filter</text>
+      <text x="240" y="96" font-size="10" fill="var(--muted)" text-anchor="middle">ns · anti-RF</text>
+      <text x="400" y="82" font-size="11.5" fill="var(--muted)" text-anchor="middle">FSM debounce</text>
+      <text x="400" y="96" font-size="10" fill="var(--muted)" text-anchor="middle">ms · meccanico</text>
+      <text x="560" y="82" font-size="11.5" fill="var(--muted)" text-anchor="middle">coda</text>
+      <text x="672" y="82" font-size="11.5" fill="var(--muted)" text-anchor="middle">USB</text>
+      <circle cx="240" cy="60" r="4" fill="var(--svg-line)"/>
+      <circle cx="400" cy="60" r="4" fill="var(--svg-line)"/>
+      <circle cx="560" cy="60" r="4" fill="var(--svg-line)"/>
+      <circle cx="672" cy="60" r="4" fill="var(--svg-line)"/>
+
+      <text x="14" y="152" font-size="11" font-weight="650" fill="var(--danger-text)" letter-spacing=".7">TIMESTAMP NEL TASK — MISURI LO SCHEDULER</text>
+      <line x1="14" y1="190" x2="706" y2="190" stroke="var(--svg-line)" stroke-width="1.2"/>
+      <circle cx="86" cy="190" r="4" fill="var(--svg-line)"/>
+      <circle cx="240" cy="190" r="4" fill="var(--svg-line)"/>
+      <circle cx="400" cy="190" r="4" fill="var(--svg-line)"/>
+      <circle cx="560" cy="190" r="7" fill="var(--danger)"/>
+      <text x="560" y="176" font-size="11.5" font-weight="640" fill="var(--danger-text)" text-anchor="middle">T</text>
+      <path d="M92 190 L 552 190" stroke="var(--danger)" stroke-width="1.2" stroke-dasharray="3 3" fill="none"/>
+      <text x="322" y="210" font-size="11" fill="var(--danger-text)" text-anchor="middle">ritardo variabile assorbito nella misura</text>
+    </svg>
+    <figcaption>Lo stesso evento fisico, due punti di marcatura. Solo il primo misura il mondo anziché il ritardo del proprio software.</figcaption>
+  </figure>
+
+  <div class="f basis"><p class="f-l">Base</p>
+  <p><span class="tag">external:</span> documentazione ESP-IDF, verificata in sede di controllo: <code>mcpwm_new_capture_channel</code> accetta il numero di GPIO, i flag di fronte positivo e negativo e il pull-up integrato (quindi un contatto verso massa non richiede componenti esterni), e la callback di capture consegna il fronte e il valore del contatore. L'ESP32-S3 ha due gruppi MCPWM da tre canali di capture, abbondanti per due contatti. Confermato anche che il pin glitch filter ha durata fissa non configurabile mentre il flex glitch filter, configurabile in nanosecondi, è presente sull'S3. <span class="tag">external:</span> IEEE 1588 / PTP esiste proprio perché il ritardo software tra evento e trasmissione è variabile e non compensabile a valle; il rimedio canonico è timestampare in hardware e trasportare il timestamp come payload. L'analogia regge perché il vincolo è identico (evento istantaneo, stack di trasmissione a latenza variabile) e lo è anche il modo di fallimento.</p></div>
+
+  <div class="f"><p class="f-l">Perché conta</p>
+  <p>Decide se il progetto ha un orologio solo o tre orologi impliciti, e quella scelta non si ritratta dopo il primo commit. È anche la mossa che giustifica concretamente la scelta di ESP-IDF: è esattamente il tipo di controllo che un framework di alto livello toglie. E rende possibili le misure dell'idea 7, che senza un riferimento temporale comune non avrebbero su cosa appoggiarsi.</p></div>
+
+  <div class="f down"><p class="f-l">Costi e rischi</p>
+  <p>Impegna un peripheral MCPWM per una funzione modesta, e i dettagli API vanno riverificati su ESP-IDF v6, non coperto dalla documentazione consultata. La sofisticazione va calibrata: hai già deciso un debounce minimo di pochi millisecondi, quindi il valore qui non è scegliere meglio la finestra ma <em>sapere</em> con precisione quando è avvenuta la transizione — se questo secondo obiettivo non interessa, il timestamping hardware è sovradimensionato.</p></div>
+</article>
+
+<article class="idea" id="idea-4">
+  <div class="idea-head"><span class="rank">4.</span><h3>Censimento dei GPIO come milestone zero</h3></div>
+  <div class="chips">
+    <span class="chip axis"><b>Asse A</b> · Acquisizione del contatto</span>
+    <span class="chip"><b>Confidenza</b> 95%</span>
+    <span class="chip"><b>Complessità</b> Bassa</span>
+  </div>
+
+  <div class="f"><p class="f-l">Descrizione</p>
+  <p>Prima dello schema elettrico e prima di qualunque riga di codice MIDI, il primo artefatto del progetto è una sonda di boot che tocca ogni GPIO candidato e riporta quali risultano davvero liberi, con il risultato versionato nel repo come mappa dei pin da cui deriva un board-config dedicato. Ogni pin usato in futuro — paddle, debug, futuri ingressi — si aggancia a quel registro invece di essere scelto ad hoc. E il censimento porta con sé un piano B già istruito: <strong>se i pin liberi fossero meno di due</strong>, i due contatti si codificano su un unico ingresso analogico con un partitore resistivo che produce quattro tensioni distinte (aperto, dit, dah, entrambi). Lo stato a due contatti chiusi resta un livello come gli altri, quindi non introduce alcuna logica di risoluzione — e in regalo arrivano due diagnostiche impossibili su un ingresso digitale: rilevamento del cavo scollegato e misura della resistenza di contatto, cioè l'usura del paddle.</p></div>
+
+  <div class="f basis"><p class="f-l">Base</p>
+  <p><span class="tag">direct:</span> citazione letterale dalla documentazione della board — «The GPIOs brought out to the header are already used by the screen interface» — senza enumerazione dei pin liberi né pinout pubblicato. <span class="tag">external:</span> il partitore resistivo multilivello su ingresso ADC è tecnica consolidata e verificata in sede di controllo. <span class="tag">external:</span> l'analogia della pedaliera d'organo stabilisce che lo stato a due contatti chiusi non richiede policy nel firmware, condizione che una codifica a quattro livelli rispetta esattamente.</p></div>
+
+  <div class="f"><p class="f-l">Perché conta</p>
+  <p>È il rischio di blocco più probabile e più economico da disinnescare: cablare i due contatti su pin silenziosamente già rivendicati dal driver del display farebbe fallire il bring-up hardware, non il firmware. Decide anche l'ordine dei lavori. E porta a una riformulazione utile: la Waveshare AUDIO-Board è probabilmente un <em>pessimo target di prodotto</em> — l'header è occupato — ma un ottimo <em>strumento di misura</em> (idea 7). Separare esplicitamente banco di test e hardware finale è una decisione di progetto, non un dettaglio.</p></div>
+
+  <div class="f down"><p class="f-l">Costi e rischi</p>
+  <p>Una sonda che pilota GPIO alla cieca su una board con display e codec collegati può disturbare periferiche attive: va fatta in sola lettura con pull configurati, non forzando livelli in uscita. Il piano B analogico non è gratis — la costante RC del partitore rallenta i fronti, le soglie vanno tarate e il rumore dell'ADC entra nel percorso, il che è in tensione diretta con l'idea 3. Le fonti sui pin liberi trovate finora sono community e reverse-engineered, non ufficiali: lo schematico resta la sola autorità.</p></div>
+</article>
+
+<article class="idea" id="idea-5">
+  <div class="idea-head"><span class="rank">5.</span><h3>Il contratto MIDI scritto prima del codice</h3></div>
+  <div class="chips">
+    <span class="chip axis"><b>Asse B</b> · Semantica MIDI</span>
+    <span class="chip"><b>Confidenza</b> 85%</span>
+    <span class="chip"><b>Complessità</b> Bassa</span>
+  </div>
+
+  <div class="f"><p class="f-l">Descrizione</p>
+  <p>Quattro decisioni di protocollo che costano poco ora e molto dopo, da fissare come contratto scritto mentre il repo è ancora vuoto. <strong>Sempre Note Off esplicito</strong> (<code>0x8n</code>), mai la scorciatoia Note On con velocity zero: la specifica le dichiara equivalenti, ma host e DAW reali le trattano in modo incoerente e il sintomo sono note incollate. <strong>Nessun ramo di codice per lo squeeze</strong>: i due contatti sono due canali indipendenti, ciascuno con la propria nota, e la sovrapposizione di due Note On <em>è</em> la rappresentazione corretta — va messo nero su bianco proprio perché qualcuno, più avanti, sarà tentato di reintrodurre un arbitraggio «per sicurezza». <strong>Mappatura configurabile e persistita</strong> in NVS, programmabile via SysEx, così cambiare app o host non richiede un riflash. E <strong>struttura dati interna già in forma UMP</strong>, con spazio per un timestamp ad alta risoluzione, anche restando su MIDI 1.0 sul filo: il ponte verso MIDI 2.0 diventa un adattatore d'uscita e non una riscrittura del modello dati.</p></div>
+
+  <div class="f basis"><p class="f-l">Base</p>
+  <p><span class="tag">external:</span> il <a href="https://midisolutions.com/prodfsw.htm">MIDI Solutions Footswitch Controller</a>, prodotto commerciale maturo, è programmabile via SysEx con impostazioni che persistono senza alimentazione — verificato — mentre i progetti DIY equivalenti cablano la mappatura nel sorgente. <span class="tag">external:</span> le conversioni MIDI di pedaliere d'organo trattano ogni contatto come nota indipendente a velocity fissa, senza logica di priorità; è il precedente strutturale per contatti multipli indipendenti. La gestione SOCD dei controller da fighting game, che sembrerebbe analoga, <em>non</em> si applica: esiste perché un singolo asse di output non può portare due direzioni opposte, vincolo qui assente. <span class="tag">external:</span> MIDI 2.0 definisce i JR Timestamp proprio per correggere il timing nei ponti tra trasporti, e nessuna implementazione ESP32-S3 che li combini con UMP risulta in circolazione.</p></div>
+
+  <div class="f"><p class="f-l">Perché conta</p>
+  <p>Sono esattamente i bug di interoperabilità che si manifestano giorni dopo, con un host solo e non con un altro, e che costano sproporzionatamente rispetto alla riga di codice che li evita. Fissarli come contratto ora significa anche che il dispositivo ha un documento da mostrare: nella nicchia esaminata nessuno pubblica il proprio.</p></div>
+
+  <div class="f down"><p class="f-l">Costi e rischi</p>
+  <p>Configurabilità e persistenza aggiungono uno strato NVS, uno schema versionato e un percorso di migrazione da mantenere — è il costo reale di non cablare. Un parser SysEx è superficie d'attacco e di bug in più su un dispositivo che altrimenti sarebbe di sola scrittura. La preparazione a UMP è una scommessa sul futuro dell'ecosistema: a basso costo, ma pur sempre una scommessa, e va riverificata su ESP-IDF v6.</p></div>
+</article>
+
+<article class="idea" id="idea-6">
+  <div class="idea-head"><span class="rank">6.</span><h3>Doppia enumerazione USB: MIDI e tastiera insieme</h3></div>
+  <div class="chips">
+    <span class="chip axis"><b>Asse C</b> · Trasporto e latenza</span>
+    <span class="chip"><b>Confidenza</b> 78%</span>
+    <span class="chip"><b>Complessità</b> Media</span>
+  </div>
+
+  <div class="f"><p class="f-l">Descrizione</p>
+  <p>Il dispositivo si enumera contemporaneamente come tastiera USB HID e come dispositivo USB-MIDI sulla stessa connessione. Questo capovolge chi deve adattarsi: invece di chiedere a ogni app CW di aggiungere supporto per un dispositivo MIDI specifico, il dispositivo parla anche il linguaggio più universale che qualunque browser o sistema operativo già capisce, senza driver né configurazione lato host. Molte app CW web accettano solo eventi da tastiera, per limiti dei permessi Web MIDI o per scelte implementative, e questo pattern le copre tutte senza toccare una riga del loro codice.</p></div>
+
+  <div class="f basis"><p class="f-l">Base</p>
+  <p><span class="tag">external:</span> il <a href="https://www.df5wc.org/projects/vail-adapter/">Vail Adapter</a> fa esattamente questo — enumerazione simultanea HID più MIDI con commutazione automatica secondo ciò che l'host richiede — ed è stato costruito per lo stesso identico caso d'uso, un paddle CW verso app web. Verificato in sede di controllo. <span class="tag">reasoned:</span> il pattern non reintroduce alcuna logica di keying: resta un trasduttore trasparente, semplicemente esposto su due interfacce, quindi il costo è nei descrittori e non nell'architettura.</p></div>
+
+  <div class="f"><p class="f-l">Perché conta</p>
+  <p>Cambia la superficie di compatibilità con l'intero ecosistema di app CW esistenti, e va deciso prima di scrivere i descrittori USB — che sono la cosa più difficile da modificare dopo che gli host hanno memorizzato il dispositivo.</p></div>
+
+  <div class="f down"><p class="f-l">Costi e rischi</p>
+  <p>Un descrittore composito è più fragile di uno singolo e la sua compatibilità va provata su più sistemi operativi. Un dispositivo che si presenta come tastiera può inviare pressioni indesiderate in qualunque finestra abbia il fuoco, il che è un problema di sicurezza e di usabilità reale: serve una regola esplicita su quando la modalità HID è attiva. Aggiunge inoltre una seconda superficie di test da mantenere per sempre.</p></div>
+</article>
+
+<article class="idea" id="idea-7">
+  <div class="idea-head"><span class="rank">7.</span><h3>Misurare il ritardo contatto→tono con i microfoni di bordo</h3></div>
+  <div class="chips">
+    <span class="chip axis"><b>Asse E</b> · Verificabilità del timing</span>
+    <span class="chip"><b>Confidenza</b> 65%</span>
+    <span class="chip"><b>Complessità</b> Media</span>
+  </div>
+
+  <div class="f"><p class="f-l">Descrizione</p>
+  <p>La board ha un array microfonico. Registrando mentre si manipola, due eventi finiscono nella <em>stessa</em> registrazione: il click meccanico del paddle e il sidetone che esce dall'altoparlante. La loro distanza in campioni è la latenza contatto→acustica percepita dall'operatore, con incertezza di un campione (circa 21 µs a 48 kHz) e senza alcuno strumento esterno. Il tratto elettrico — dal fronte del contatto alla consegna del pacchetto allo stack USB — si misura invece con un GPIO di debug commutato in quei due istanti dentro la stessa ISR, letto da un analizzatore logico. Le due metà del contratto si misurano con strumenti diversi e vanno presentate separatamente, mai sommate come se fossero un numero solo.</p></div>
+
+  <figure>
+    <svg viewBox="0 0 720 208" role="img" aria-label="Click del paddle e sidetone catturati nella stessa registrazione microfonica">
+      <rect width="720" height="208" fill="var(--svg-bg)"/>
+      <rect x="14" y="26" width="118" height="42" rx="7" fill="var(--svg-fill)" stroke="var(--svg-line)" stroke-width="1.1"/>
+      <text x="73" y="52" font-size="12" fill="var(--text)" text-anchor="middle">click paddle</text>
+      <rect x="14" y="112" width="118" height="42" rx="7" fill="var(--ok-soft)" stroke="var(--svg-line)" stroke-width="1.1"/>
+      <text x="73" y="138" font-size="12" fill="var(--text)" text-anchor="middle">sidetone</text>
+
+      <path d="M132 47 L 196 82" stroke="var(--svg-line)" stroke-width="1.4" fill="none" marker-end="url(#ar7)"/>
+      <path d="M132 133 L 196 98" stroke="var(--svg-line)" stroke-width="1.4" fill="none" marker-end="url(#ar7)"/>
+      <defs><marker id="ar7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M0 0 L10 5 L0 10 z" fill="var(--svg-line)"/></marker></defs>
+
+      <rect x="200" y="70" width="104" height="40" rx="7" fill="var(--svg-fill)" stroke="var(--svg-line)" stroke-width="1.2"/>
+      <text x="252" y="88" font-size="12" font-weight="640" fill="var(--text)" text-anchor="middle">microfono</text>
+      <text x="252" y="102" font-size="10.5" fill="var(--muted)" text-anchor="middle">un solo ADC</text>
+      <path d="M304 90 L 340 90" stroke="var(--svg-line)" stroke-width="1.4" marker-end="url(#ar7)"/>
+
+      <text x="348" y="42" font-size="11" font-weight="650" fill="var(--accent-text)" letter-spacing=".7">UNA SOLA REGISTRAZIONE</text>
+      <line x1="348" y1="90" x2="700" y2="90" stroke="var(--svg-line)" stroke-width="1"/>
+      <path d="M392 90 L 394 62 L 397 112 L 400 74 L 403 90" stroke="var(--text)" stroke-width="1.5" fill="none"/>
+      <text x="396" y="130" font-size="11" fill="var(--muted)" text-anchor="middle">click</text>
+      <path d="M556 90 q4 -26 8 0 q4 26 8 0 q4 -26 8 0 q4 26 8 0 q4 -26 8 0" stroke="var(--ok)" stroke-width="1.5" fill="none"/>
+      <text x="588" y="130" font-size="11" fill="var(--ok-text)" text-anchor="middle">tono</text>
+      <line x1="396" y1="150" x2="556" y2="150" stroke="var(--accent)" stroke-width="1.2"/>
+      <line x1="396" y1="144" x2="396" y2="156" stroke="var(--accent)" stroke-width="1.2"/>
+      <line x1="556" y1="144" x2="556" y2="156" stroke="var(--accent)" stroke-width="1.2"/>
+      <text x="476" y="172" font-size="12" font-weight="640" fill="var(--accent-text)" text-anchor="middle">Δt = latenza percepita</text>
+    </svg>
+    <figcaption>Entrambi gli eventi sono campionati dallo stesso convertitore, quindi la loro differenza non eredita alcun errore di sincronizzazione fra strumenti.</figcaption>
+  </figure>
+
+  <div class="f basis"><p class="f-l">Base</p>
+  <p><span class="tag">external:</span> la documentazione della board dichiara codec ES8311, encoder ES7210 e doppio microfono digitale. <span class="tag">external:</span> è il principio del ciak cinematografico e della calibrazione in loopback: un evento fisico unico presente in due flussi con latenze ignote permette di recuperare l'offset per correlazione. Qui il ciak è gratuito, perché il click meccanico del paddle <em>è</em> l'evento fisico e avviene sul fronte del contatto. <span class="tag">reasoned:</span> due segnali campionati dallo stesso convertitore condividono la base dei tempi per costruzione. <strong>Nota di arbitrato:</strong> la verifica avversariale aveva declassato questa idea perché il dominio di clock condiviso fra ES8311 ed ES7210 non è documentato da Waveshare. Il rilievo sulla documentazione è corretto, ma l'assunzione non è necessaria: click e tono arrivano <em>entrambi al microfono</em> e sono campionati dallo stesso ADC in un'unica registrazione, quindi la relazione fra i due chip è irrilevante per misurare l'intervallo.</p></div>
+
+  <div class="f"><p class="f-l">Perché conta</p>
+  <p>La ricerca non ha trovato un solo progetto in questa nicchia che dichiari il contratto di timing del proprio trasporto come proprietà misurata. Questa è la mossa che occupa quella lacuna: non «il nostro sidetone è immediato» ma una distribuzione misurata, riproducibile da chiunque abbia la board, riusando hardware che è lì per tutt'altro motivo.</p></div>
+
+  <div class="f down"><p class="f-l">Costi e rischi</p>
+  <p>Il rilievo pratico del verificatore resta valido e va rispettato: il paddle è esterno, quindi il microfono deve essergli abbastanza vicino da captarne il click — è una procedura di misura, non una funzione sempre attiva. Il click meccanico precede leggermente la chiusura elettrica, quindi il numero è un limite superiore onesto della latenza percepita, non la latenza del solo firmware; va dichiarato come tale. E la misura acustica <strong>non</strong> copre il tratto USB→host, che richiede un osservatore lato host.</p></div>
+</article>
+
+</section>
+
+<section id="rejections">
+<h2>Rejection Summary</h2>
+<table>
+  <caption>Trentacinque candidati considerati e tagliati. I verdetti <span class="verdict ref">refuted</span> vengono dalla verifica avversariale a contesto fresco.</caption>
+  <thead><tr><th>ID</th><th>Idea</th><th>Motivo del taglio</th></tr></thead>
+  <tbody>
+    <tr><td>A7</td><td>Debounce autotarante</td><td><span class="verdict ref">refuted</span> — risolve un problema che l'utente ha già chiuso decidendo un debounce minimo fisso</td></tr>
+    <tr><td>B6</td><td>Velocity come età dell'evento</td><td><span class="verdict ref">refuted</span> — abusa di un byte con significato universale (dinamica): produrrebbe volume caotico su host reali e contraddice la definizione di «trasparente»</td></tr>
+    <tr><td>C3</td><td>Latenza costante batte latenza minima</td><td>Base non pertinente — la letteratura sul delayed auditory feedback riguarda un anello percettivo chiuso; il sidetone locale chiude l'anello a bordo, quindi la latenza USB non vi rientra</td></tr>
+    <tr><td>D4</td><td>Sidetone tarato come STMR telefonico</td><td>Analogia forzata — la STMR misura l'auto-ascolto in un circuito bidirezionale; il metodo ereditabile si riduce a «definire un livello calibrato», pratica generica</td></tr>
+    <tr><td>B7</td><td>Velocity vera da touch capacitivo</td><td>Scope overrun — richiede di ridisegnare meccanicamente la leva del paddle, e i canali touch collidono con i pin del codec</td></tr>
+    <tr><td>B9</td><td>Configurazione dal paddle stesso</td><td>Sotto-specificata e a rischio concreto di reintrodurre pattern temporali simil-Morse, che il vincolo vieta</td></tr>
+    <tr><td>A2</td><td>ISR minimale, policy fuori dal driver</td><td>Sotto la soglia del meeting-test — buona prassi di layering, non una decisione da discutere</td></tr>
+    <tr><td>C2</td><td>Trasporto dietro interfaccia «event sink»</td><td>Sotto la soglia — pattern di interfaccia ovvio</td></tr>
+    <tr><td>A4</td><td>Lockout asimmetrico make/break</td><td>La tecnica è debounce standard, non un'esclusiva del trasduttore trasparente; il reframe è già speso dalla decisione sul debounce minimo</td></tr>
+    <tr><td>C5</td><td>Identità derivata da eFuse/MAC</td><td>Valida ma a bassa leva finché il dispositivo è uno solo; da riprendere se nasce il caso multi-operatore</td></tr>
+    <tr><td>C6</td><td>Modalità «fedele» contro «live»</td><td>Dipende da un caso d'uso non ancora stabilito (registrazione e analisi della manipolazione)</td></tr>
+    <tr><td>D5</td><td>Stati udibili per operatore non vedente</td><td>Base solida, spiazzata dai sette per leva; da riprendere quando si enumerano formalmente gli stati del dispositivo</td></tr>
+    <tr><td>A3</td><td>Due strati di filtro con scopi diversi</td><td>Assorbita nell'idea 3, di cui è parte integrante</td></tr>
+    <tr><td>B1 B2 B3 B8</td><td>Decisioni di protocollo singole</td><td>Assorbite nell'idea 5, che le riunisce in un unico contratto scritto</td></tr>
+    <tr><td>A6</td><td>Due contatti su un ingresso analogico</td><td>Assorbita nell'idea 4 come piano B contingente all'esito del censimento</td></tr>
+    <tr><td>D1 D2 D3</td><td>Percorso audio: indipendenza, NCO sempre attivo, avvio prima di USB</td><td>Assorbite nell'idea 2, che le tratta come un'unica architettura</td></tr>
+    <tr><td>C4 E2 E3 E5</td><td>Telemetria in produzione, autotest, ring buffer pre-trigger, istogrammi su turno lungo</td><td>Assorbite o sovrapposte all'idea 7; da riaprire una volta stabilito cosa il progetto vuole dichiarare pubblicamente</td></tr>
+    <tr><td>CC1 CC5</td><td>Contratto di timing pubblicato; la board come strumento non come target</td><td>Assorbite nelle idee 7 e 4</td></tr>
+    <tr><td>CC3</td><td>Il byte di velocity: una decisione, non due</td><td>Trascina il difetto di B6, confutato</td></tr>
+    <tr><td>CC4</td><td>Il sidetone come spina dorsale dell'interfaccia</td><td>Trascina B9 e il suo rischio di violare il vincolo contro logica Morse a bordo</td></tr>
+  </tbody>
+</table>
+</section>
+
+<footer class="composition-signal">
+Composto 2026-08-31 da ce-ideate — 5 agenti di ideazione su 6 frame, 1 verificatore avversariale a contesto fresco. Grounding: repo <code>esp32s3_midi_cw_adapter</code>, ricerca esterna, documentazione ESP-IDF e Waveshare ESP32-S3-AUDIO-Board.
+</footer>
+
+</div>
+</body>
+</html>
