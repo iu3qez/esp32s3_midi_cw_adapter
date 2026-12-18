@@ -1,9 +1,16 @@
 dependencies:
   idf: ">=5.0"
-  # Stack USB device. Fissare la versione esatta dopo la prima build riuscita:
-  # il codice usa TINYUSB_DEFAULT_CONFIG()/tinyusb_default_config.h, presenti
-  # nelle revisioni recenti del componente.
-  espressif/esp_tinyusb: "*"
+  # Stack USB device, fissato alla versione contro cui main.c e' stato
+  # compilato: usa TINYUSB_DEFAULT_CONFIG()/tinyusb_default_config.h e i campi
+  # descriptor.full_speed_config / .string, presenti dalle revisioni recenti.
+  #
+  # Il pin serve a tenere separate due variabili. esp_tinyusb viene dal
+  # component registry ed e' versionato INDIPENDENTEMENTE da ESP-IDF (dichiara
+  # solo idf: ">=5.0"), quindi un aggiornamento di IDF non muove questa API, ma
+  # un "*" la farebbe muovere a ogni reconfigure. Con il pin, un fallimento di
+  # build dopo un cambio di IDF e' attribuibile all'IDF e basta.
+  # Allentare a "~2.2" una volta che il firmware gira su hardware.
+  espressif/esp_tinyusb: "==2.2.1"
   # LED WS2812 dell'anello a 7 pixel. La v3 usa color_component_format;
   # le versioni 2.x avevano led_pixel_format e non compilerebbero.
-  espressif/led_strip: "^3"
+  espressif/led_strip: "==3.0.3"
