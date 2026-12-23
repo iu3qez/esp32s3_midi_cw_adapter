@@ -1,9 +1,15 @@
 /*
- * esp32s3_midi_cw_adapter — trasduttore trasparente paddle -> USB MIDI.
+ * esp32s3_midi_cw_adapter — trasduttore trasparente paddle -> USB.
  *
  * Chiusura contatto = Note On, apertura = Note Off. Esattamente come due
  * tasti di un pianoforte. Nessun keyer, nessun timing di elementi, nessuna
  * semantica Morse a bordo: il significato CW lo da' l'host.
+ *
+ * The device enumerates as a composite: USB MIDI and an HID keyboard, both fed
+ * by the same two contacts. The keyboard sends left Ctrl for DIT and right Ctrl
+ * for DAH, which is what the VBand and Vail adapters send in keyboard mode, so
+ * existing CW web pages work with no MIDI support on the host side. Neither
+ * interface knows about the other; the host picks whichever it understands.
  *
  * Pin identici a RemoteCWKeyer-esp32 (parameters.yaml: gpio_dit=3, gpio_dah=4),
  * cosi' lo stesso cablaggio serve entrambi i firmware.
@@ -11,6 +17,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -54,6 +61,29 @@ static const char *TAG = "paddle_midi";
 #define MIDI_STATUS_NOTE_ON     0x90
 #define MIDI_STATUS_NOTE_OFF    0x80
 
+/* HID keyboard.
+ *
+ * Second channel to the host, in parallel with MIDI and independent of it:
+ * contact closed = key pressed, contact open = key released. DIT becomes left
+ * Ctrl, DAH right Ctrl — the same two keys the VBand adapter and the Vail
+ * adapter send in keyboard mode, so existing CW web pages work without the
+ * host knowing anything about MIDI.
+ *
+ * Ctrl is a modifier, so it lives in the first byte of the keyboard report and
+ * the 6-byte keycode array stays empty. Two keys at once are two bits at once:
+ * squeeze needs no branch here either.
+ *
+ * HID_ENABLED 0 drops the interface from the descriptors and leaves a
+ * MIDI-only device. It is there to separate a composite enumeration problem
+ * from the rest of the chain during validation.
+ *
+ * bInterval 1 ms is the minimum at full speed and matches the host polling to
+ * the paddle polling. A normal keyboard uses 10 ms; here latency is the
+ * quantity under measurement. */
+#define HID_ENABLED             1
+#define HID_EP_SIZE             8       /* boot keyboard report: exactly 8 bytes */
+#define HID_POLL_INTERVAL_MS    1
+
 /* Diagnostica.
  *
  * Il log NON deve mai stare nel percorso di acquisizione. ESP_LOGI scrive
@@ -93,40 +123,112 @@ static const char *TAG = "paddle_midi";
 #define LED_REFRESH_MS          20
 
 /* ------------------------------------------------------------------ *
- * Descrittori USB MIDI
+ * Descrittori USB: MIDI + HID keyboard
  * ------------------------------------------------------------------ */
 
 enum {
-    ITF_NUM_MIDI = 0,
+    ITF_NUM_MIDI = 0,            /* Audio Control */
     ITF_NUM_MIDI_STREAMING,
+#if HID_ENABLED
+    ITF_NUM_HID,
+#endif
     ITF_COUNT
 };
 
 enum {
     EP_EMPTY = 0,
-    EPNUM_MIDI
+    EPNUM_MIDI,
+#if HID_ENABLED
+    EPNUM_HID,
+#endif
 };
 
-#define TUSB_DESC_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_MIDI_DESC_LEN)
+enum {
+    STRID_LANGID = 0,
+    STRID_MANUFACTURER,
+    STRID_PRODUCT,
+    STRID_SERIAL,
+    STRID_MIDI,
+#if HID_ENABLED
+    STRID_HID,
+#endif
+};
 
-static const char *s_str_desc[5] = {
+static const char *s_str_desc[] = {
     (char[]){0x09, 0x04},        /* inglese (0x0409) */
     "IU3QEZ",                    /* produttore */
     "CW Paddle MIDI Adapter",    /* prodotto */
     "000001",                    /* numero di serie */
     "CW Paddle",                 /* nome dell'interfaccia MIDI */
+#if HID_ENABLED
+    "CW Paddle Keys",            /* nome dell'interfaccia HID */
+#endif
 };
+
+#if HID_ENABLED
+
+/* Same trap as CONFIG_TINYUSB_MIDI_COUNT, same shape: the HID class is enabled
+ * by a counter whose default is 0. At zero CFG_TUD_HID is 0, tusb.h does not
+ * include class/hid/hid_device.h (tusb.h:83) and every macro below is simply
+ * undeclared — an error that says nothing about the real cause. Say it here
+ * instead. Remember that sdkconfig.defaults is read only when sdkconfig does
+ * not exist: after editing it, idf.py fullclean. */
+#if !CFG_TUD_HID
+#error "HID_ENABLED is 1 but CFG_TUD_HID is 0. Add CONFIG_TINYUSB_HID_COUNT=1 to sdkconfig.defaults, then run idf.py fullclean."
+#endif
+
+/* Keyboard boot layout: 1 modifier byte, 1 reserved, 6 keycodes.
+ * No report ID: with a single report the prefix byte is unnecessary, and
+ * leaving it out is also what makes the report identical to boot protocol. */
+static const uint8_t s_hid_report_desc[] = {
+    TUD_HID_REPORT_DESC_KEYBOARD()
+};
+
+#define TUSB_DESC_HID_LEN   TUD_HID_DESC_LEN
+#define HID_MOD_DIT         KEYBOARD_MODIFIER_LEFTCTRL
+#define HID_MOD_DAH         KEYBOARD_MODIFIER_RIGHTCTRL
+
+#else  /* HID_ENABLED */
+
+/* The paddle table keeps its hid_modifier field either way, so that turning HID
+ * off changes the descriptors and the sending path, not the data model. */
+#define TUSB_DESC_HID_LEN   0
+#define HID_MOD_DIT         0
+#define HID_MOD_DAH         0
+
+#endif /* HID_ENABLED */
+
+#define TUSB_DESC_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_MIDI_DESC_LEN + TUSB_DESC_HID_LEN)
 
 static const uint8_t s_midi_cfg_desc[] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_COUNT, 0, TUSB_DESC_TOTAL_LEN, 0, 100),
-    TUD_MIDI_DESCRIPTOR(ITF_NUM_MIDI, 4, EPNUM_MIDI, (0x80 | EPNUM_MIDI), 64),
+    TUD_MIDI_DESCRIPTOR(ITF_NUM_MIDI, STRID_MIDI, EPNUM_MIDI, (0x80 | EPNUM_MIDI), 64),
+#if HID_ENABLED
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID, STRID_HID, HID_ITF_PROTOCOL_KEYBOARD,
+                       sizeof(s_hid_report_desc), (0x80 | EPNUM_HID),
+                       HID_EP_SIZE, HID_POLL_INTERVAL_MS),
+#endif
 };
+
+/* wTotalLength is written by hand through TUSB_DESC_TOTAL_LEN, while the bytes
+ * after it come from the class macros. Let them disagree and the host reads a
+ * truncated or overlong configuration, and enumeration fails with a symptom
+ * that points nowhere near this line. The compiler can check it for free. */
+_Static_assert(sizeof(s_midi_cfg_desc) == TUSB_DESC_TOTAL_LEN,
+               "configuration descriptor size does not match wTotalLength");
 
 #if (TUD_OPT_HIGH_SPEED)
 static const uint8_t s_midi_hs_cfg_desc[] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_COUNT, 0, TUSB_DESC_TOTAL_LEN, 0, 100),
-    TUD_MIDI_DESCRIPTOR(ITF_NUM_MIDI, 4, EPNUM_MIDI, (0x80 | EPNUM_MIDI), 512),
+    TUD_MIDI_DESCRIPTOR(ITF_NUM_MIDI, STRID_MIDI, EPNUM_MIDI, (0x80 | EPNUM_MIDI), 512),
+#if HID_ENABLED
+    TUD_HID_DESCRIPTOR(ITF_NUM_HID, STRID_HID, HID_ITF_PROTOCOL_KEYBOARD,
+                       sizeof(s_hid_report_desc), (0x80 | EPNUM_HID),
+                       HID_EP_SIZE, HID_POLL_INTERVAL_MS),
+#endif
 };
+_Static_assert(sizeof(s_midi_hs_cfg_desc) == TUSB_DESC_TOTAL_LEN,
+               "high speed configuration descriptor size does not match wTotalLength");
 #endif
 
 /* ------------------------------------------------------------------ *
@@ -135,18 +237,35 @@ static const uint8_t s_midi_hs_cfg_desc[] = {
 
 typedef struct {
     gpio_num_t  pin;
-    uint8_t     note;
+    uint8_t     note;            /* MIDI */
+    uint8_t     hid_modifier;    /* HID: bit in the report's modifier byte */
     const char *name;
+    const char *key;             /* key name, for the log line */
     bool        pressed;         /* ultimo stato accettato */
     int64_t     last_change_us;  /* per la finestra di blanking */
 } paddle_t;
 
 /* I due contatti sono indipendenti: "entrambi premuti" e' semplicemente
  * due note attive insieme, come su una pedaliera d'organo. Nessun
- * arbitraggio, nessuna priorita', nessun caso speciale. */
+ * arbitraggio, nessuna priorita', nessun caso speciale.
+ *
+ * The same holds for the two Ctrl bits: they are set in one byte, so the HID
+ * side needs no arbitration either. */
 static paddle_t s_paddles[] = {
-    { .pin = PIN_DIT, .note = NOTE_DIT, .name = "DIT" },
-    { .pin = PIN_DAH, .note = NOTE_DAH, .name = "DAH" },
+    {
+        .pin          = PIN_DIT,
+        .note         = NOTE_DIT,
+        .hid_modifier = HID_MOD_DIT,
+        .name         = "DIT",
+        .key          = "LeftCtrl",
+    },
+    {
+        .pin          = PIN_DAH,
+        .note         = NOTE_DAH,
+        .hid_modifier = HID_MOD_DAH,
+        .name         = "DAH",
+        .key          = "RightCtrl",
+    },
 };
 
 #define PADDLE_COUNT (sizeof(s_paddles) / sizeof(s_paddles[0]))
@@ -203,6 +322,111 @@ static void paddle_emit(const paddle_t *p, bool pressed)
 }
 
 /* ------------------------------------------------------------------ *
+ * HID keyboard
+ * ------------------------------------------------------------------ */
+
+#if HID_ENABLED
+
+/* The HID report carries absolute state, not events. That one difference from
+ * MIDI decides the whole design of this section.
+ *
+ * MIDI sends transitions: lose a Note Off and the host is wrong forever, which
+ * is the stuck-note failure. The keyboard report sends the full modifier byte
+ * every time, so a lost report is repaired by the next one and a key can never
+ * stay stuck. Therefore nothing here needs to be forced through: it is always
+ * correct to send the current state later rather than the old state now.
+ *
+ * s_hid_modifier_sent mirrors what the host last accepted. hid_sync() compares
+ * it with what the contacts say and sends only on a difference, so the quiet
+ * case costs two reads and a compare. It is called once per polling cycle, so
+ * a report the endpoint refused is retried 1 ms later without any queue, timer
+ * or second task. */
+static uint8_t            s_hid_modifier_sent;
+static volatile uint32_t  s_hid_deferrals;   /* reports the endpoint refused */
+
+/* Mandatory: unlike tud_hid_set_idle_cb() and the other optional hooks, these
+ * three are not TU_ATTR_WEAK in hid_device.c, so leaving them out is a link
+ * error, not a default. */
+uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
+{
+    (void)instance;
+    return s_hid_report_desc;
+}
+
+/* GET_REPORT over the control pipe. Rare, but answering it correctly costs
+ * four lines: rebuild the current report instead of stalling. */
+uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id,
+                               hid_report_type_t report_type,
+                               uint8_t *buffer, uint16_t reqlen)
+{
+    (void)instance;
+    (void)report_id;
+
+    if (report_type != HID_REPORT_TYPE_INPUT || reqlen < sizeof(hid_keyboard_report_t)) {
+        return 0;
+    }
+
+    hid_keyboard_report_t report = { .modifier = s_hid_modifier_sent };
+    memcpy(buffer, &report, sizeof(report));
+    return sizeof(report);
+}
+
+/* SET_REPORT carries the keyboard LEDs (Caps Lock and friends). There is no
+ * keyboard here, so there is nothing to light. */
+void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id,
+                           hid_report_type_t report_type,
+                           uint8_t const *buffer, uint16_t bufsize)
+{
+    (void)instance;
+    (void)report_id;
+    (void)report_type;
+    (void)buffer;
+    (void)bufsize;
+}
+
+static void hid_sync(void)
+{
+    uint8_t wanted = 0;
+    for (size_t i = 0; i < PADDLE_COUNT; i++) {
+        if (s_paddles[i].pressed) {
+            wanted |= s_paddles[i].hid_modifier;
+        }
+    }
+
+    /* Host absent or suspended: it has forgotten which keys were down. Clearing
+     * the mirror makes a paddle that is already closed get re-sent on return,
+     * instead of being skipped as "already sent". */
+    if (!tud_ready()) {
+        s_hid_modifier_sent = 0;
+        return;
+    }
+
+    if (wanted == s_hid_modifier_sent) {
+        return;
+    }
+
+    /* Endpoint still busy with the previous report. tud_hid_n_report() claims
+     * the endpoint and returns false rather than blocking, so both checks only
+     * cost a retry on the next cycle. */
+    if (!tud_hid_ready()) {
+        s_hid_deferrals++;
+        return;
+    }
+
+    if (tud_hid_keyboard_report(0, wanted, NULL)) {
+        s_hid_modifier_sent = wanted;
+    } else {
+        s_hid_deferrals++;
+    }
+}
+
+#else  /* HID_ENABLED */
+
+static inline void hid_sync(void) { }
+
+#endif /* HID_ENABLED */
+
+/* ------------------------------------------------------------------ *
  * Diagnostica fuori dal percorso critico
  * ------------------------------------------------------------------ */
 
@@ -211,6 +435,7 @@ static void paddle_emit(const paddle_t *p, bool pressed)
 typedef struct {
     int64_t     t_us;
     const char *name;
+    const char *key;
     uint8_t     note;
     bool        pressed;
 } paddle_event_t;
@@ -226,6 +451,7 @@ static inline void log_event(const paddle_t *p, bool pressed, int64_t t_us)
     paddle_event_t ev = {
         .t_us    = t_us,
         .name    = p->name,
+        .key     = p->key,
         .note    = p->note,
         .pressed = pressed,
     };
@@ -242,12 +468,15 @@ static void log_task(void *arg)
     (void)arg;
     paddle_event_t ev;
     uint32_t reported_drops = 0;
+#if HID_ENABLED
+    uint32_t reported_deferrals = 0;
+#endif
 
     for (;;) {
         if (xQueueReceive(s_log_queue, &ev, pdMS_TO_TICKS(1000)) == pdTRUE) {
-            ESP_LOGI(TAG, "%s %-8s note=%u  t=%lld us",
+            ESP_LOGI(TAG, "%s %-8s note=%u key=%-9s t=%lld us",
                      ev.name, ev.pressed ? "PRESS" : "RELEASE",
-                     (unsigned)ev.note, (long long)ev.t_us);
+                     (unsigned)ev.note, ev.key, (long long)ev.t_us);
         }
 
         uint32_t drops = s_log_dropped;
@@ -256,6 +485,19 @@ static void log_task(void *arg)
                      (unsigned)drops);
             reported_drops = drops;
         }
+
+#if HID_ENABLED
+        /* Not a fault, which is why it does not reach the status LED: a refused
+         * report is re-sent on the next polling cycle and the modifier byte is
+         * absolute, so the host state converges. A count that keeps climbing
+         * under fast keying means the 1 ms endpoint is the narrow point. */
+        uint32_t deferrals = s_hid_deferrals;
+        if (deferrals != reported_deferrals) {
+            ESP_LOGW(TAG, "HID: %u report rimandati al giro successivo (stato assoluto: l'host converge)",
+                     (unsigned)deferrals);
+            reported_deferrals = deferrals;
+        }
+#endif
     }
 }
 
@@ -396,6 +638,12 @@ static void paddle_task(void *arg)
             log_event(p, raw, now_us);
         }
 
+        /* Outside the transition loop, and called every cycle rather than only
+         * on a change: that is what turns the polling period into the retry
+         * period for a report the endpoint refused. With nothing to do it is
+         * two reads and a compare. */
+        hid_sync();
+
         vTaskDelay(pdMS_TO_TICKS(POLL_PERIOD_MS));
     }
 }
@@ -430,8 +678,9 @@ static void paddles_init(void)
         s_paddles[i].last_change_us = now_us;
     }
 
-    ESP_LOGI(TAG, "DIT=GPIO%d note=%d   DAH=GPIO%d note=%d   (pull-up, attivo basso)",
-             PIN_DIT, NOTE_DIT, PIN_DAH, NOTE_DAH);
+    ESP_LOGI(TAG, "DIT=GPIO%d note=%d key=%s   DAH=GPIO%d note=%d key=%s   (pull-up, attivo basso)",
+             PIN_DIT, NOTE_DIT, s_paddles[0].key,
+             PIN_DAH, NOTE_DAH, s_paddles[1].key);
     ESP_LOGI(TAG, "Stato iniziale: DIT=%s DAH=%s",
              s_paddles[0].pressed ? "chiuso" : "aperto",
              s_paddles[1].pressed ? "chiuso" : "aperto");
@@ -450,7 +699,16 @@ static void usb_midi_init(void)
 #endif
 
     ESP_ERROR_CHECK(tinyusb_driver_install(&tusb_cfg));
-    ESP_LOGI(TAG, "USB MIDI device installato");
+#if HID_ENABLED
+    /* The default PID is composed from the enabled classes
+     * (esp_tinyusb/usb_descriptors.c:20), so adding HID moves it from 0x4008 to
+     * 0x400C. Worth knowing: a host that cached the MIDI-only device by VID/PID
+     * sees this as a different device. */
+    ESP_LOGI(TAG, "USB composite device installato: MIDI + HID keyboard (%d interfacce)",
+             ITF_COUNT);
+#else
+    ESP_LOGI(TAG, "USB MIDI device installato (HID disabilitato a compile time)");
+#endif
 }
 
 void app_main(void)

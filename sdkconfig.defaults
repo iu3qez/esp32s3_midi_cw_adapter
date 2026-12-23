@@ -53,6 +53,15 @@ CONFIG_TINYUSB_DEBUG_LEVEL=0
 # L'sdkconfig.defaults dell'esempio ufficiale tusb_midi contiene solo questa riga.
 CONFIG_TINYUSB_MIDI_COUNT=1
 
+# OBBLIGATORIO per l'interfaccia HID keyboard, e con lo stesso meccanismo a
+# contatore del MIDI: il default e' 0 (Kconfig di esp_tinyusb, riga 204).
+# A zero CFG_TUD_HID resta 0, tusb.h non include class/hid/hid_device.h
+# (tusb.h:83) e TUD_HID_DESCRIPTOR / TUD_HID_REPORT_DESC_KEYBOARD risultano
+# non dichiarate — stessa forma dell'errore AUDIO_SUBCLASS_CONTROL gia' pagato
+# col MIDI. main/main.c lo intercetta con un #error esplicito.
+# Mettere a 0 richiede anche HID_ENABLED 0 in main/main.c.
+CONFIG_TINYUSB_HID_COUNT=1
+
 # Dopo il flash via USB, niente auto-reset: impedisce all'S3 di restare
 # bloccato in download mode. Premere il tasto RESET sulla board.
 # Anche questa da RemoteCWKeyer-esp32.
